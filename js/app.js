@@ -1998,7 +1998,6 @@ function renderBody() {
       <section class="block">
         <h3 class="block-title">Récapitulatif</h3>
         ${measures.length ? `
-          <p class="hint">Touche une ligne pour modifier ou supprimer une mesure déjà saisie.</p>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th scope="col">Date</th><th scope="col">Poids<br>kg</th><th scope="col">IMC</th><th scope="col">MG<br>%</th><th scope="col">MM<br>kg</th><th scope="col">VMA<br>km/h</th></tr></thead>
@@ -2006,21 +2005,13 @@ function renderBody() {
                 ${measures.map(m => {
                   const b = measureValue(m, "bmi");
                   const cell = (v, unit) => (v === null || v === undefined || v === "" || !Number.isFinite(toNum(v)) ? "–" : `${fmtNum(toNum(v))}${unit}`);
-                  // Valeur convertie dans l'autre unité (MG : % → kg ; MM : kg → %), si le poids du jour est connu
-                  const wt = toNum(m.weight);
-                  const alt = (v, kind) => {
-                    const n = toNum(v);
-                    if (!Number.isFinite(n) || !Number.isFinite(wt) || wt <= 0) return "";
-                    const conv = kind === "fat" ? n * wt / 100 : n / wt * 100;
-                    return `<br><small class="muted">${fmtNum(conv)} ${kind === "fat" ? "kg" : "%"}</small>`;
-                  };
                   return `
                     <tr data-measure="${esc(m.date)}" tabindex="0" role="button" aria-label="Modifier la mesure du ${fmtDateKey(m.date)}">
                       <td>${fmtDateCompact(m.date)}</td>
                       <td>${cell(m.weight, "")}</td>
                       <td>${b === null ? "–" : fmtNum(b)}</td>
-                      <td>${cell(m.fat, "")}${alt(m.fat, "fat")}</td>
-                      <td>${cell(m.muscle, "")}${alt(m.muscle, "muscle")}</td>
+                      <td>${cell(m.fat, "")}</td>
+                      <td>${cell(m.muscle, "")}</td>
                       <td>${m.vmaShown === undefined ? "–" : fmtNum(m.vmaShown)}</td>
                     </tr>`;
                 }).join("")}
@@ -2150,28 +2141,6 @@ const MEASURE_FIELDS = [
   { key: "vma", label: "VMA", unit: "km/h" }
 ];
 
-const round2 = n => Math.round(n * 100) / 100;
-
-// Masse grasse et masse musculaire sont stockées en % (MG) et en kg (MM) ;
-// la saisie peut se faire dans l'autre unité, convertie avec le poids.
-const MASS_UNITS = {
-  fat: { stored: "%", other: "kg", placeholder: { "%": "18", kg: "14" } },
-  muscle: { stored: "kg", other: "%", placeholder: { kg: "34,5", "%": "44" } }
-};
-
-// Convertit une valeur saisie (unité `unit`) vers l'unité de stockage. Renvoie NaN si le poids manque.
-function massToStored(key, value, unit, weight) {
-  if (unit === MASS_UNITS[key].stored) return value;
-  if (!Number.isFinite(weight) || weight <= 0) return NaN;
-  return round2(unit === "kg" ? value / weight * 100 : value * weight / 100);
-}
-
-// Convertit entre % et kg à partir du poids (value en `from`, résultat dans `to`)
-function convertMass(value, from, to, weight) {
-  if (from === to) return value;
-  return from === "%" ? value * weight / 100 : value / weight * 100;
-}
-
 function numOrNull(v) {
   if (v === null || v === undefined || v === "") return null;
   const n = toNum(v);
@@ -2202,11 +2171,8 @@ function openMeasureEditor(measure = null, prefill = null) {
     weight: src.weight ?? "",
     fat: src.fat ?? "",
     muscle: src.muscle ?? "",
-    vma: src.vma ?? (measure ? (vmaByDate().get(measure.date) ?? "") : ""),
-    fatUnit: "%",
-    muscleUnit: "kg"
+    vma: src.vma ?? (measure ? (vmaByDate().get(measure.date) ?? "") : "")
   };
-  const units = { fat: init.fatUnit, muscle: init.muscleUnit };
   const linked = vmaRefs();
   init.vma = String(init.vma).replace(".", ",");
   const initial = JSON.stringify(Object.values(init).map(String));
@@ -2226,21 +2192,14 @@ function openMeasureEditor(measure = null, prefill = null) {
           <span class="field-label">Taille (cm)</span>
           <input type="text" name="height" inputmode="decimal" value="${esc(init.height)}" placeholder="178">
         </label>
-        ${["fat", "muscle"].map(key => {
-          const label = key === "fat" ? "Masse grasse" : "Masse musculaire";
-          const u = units[key];
-          return `
-        <div class="field">
-          <span class="field-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            ${label}
-            <span class="segmented" role="group" aria-label="Unité de la ${label.toLowerCase()}" data-unit-group="${key}">
-              <button type="button" data-unit="%" aria-pressed="${u === "%"}">%</button>
-              <button type="button" data-unit="kg" aria-pressed="${u === "kg"}">kg</button>
-            </span>
-          </span>
-          <input type="text" name="${key}" inputmode="decimal" aria-label="${label}" value="${esc(init[key])}" placeholder="${MASS_UNITS[key].placeholder[u]}">
-        </div>`;
-        }).join("")}
+        <label class="field">
+          <span class="field-label">Masse grasse (%)</span>
+          <input type="text" name="fat" inputmode="decimal" value="${esc(init.fat)}" placeholder="18">
+        </label>
+        <label class="field">
+          <span class="field-label">Masse musculaire (kg)</span>
+          <input type="text" name="muscle" inputmode="decimal" value="${esc(init.muscle)}" placeholder="34,5">
+        </label>
         <label class="field">
           <span class="field-label">VMA (km/h)</span>
           <input type="text" name="vma" inputmode="decimal" value="${esc(String(init.vma).replace(".", ","))}" placeholder="15">
@@ -2250,7 +2209,6 @@ function openMeasureEditor(measure = null, prefill = null) {
         ? `La VMA met aussi à jour le repère ${linked.map(x => `« ${esc(x.ref.label)} » (${esc(x.sport.name)})`).join(", ")} : tes allures de séance suivent.`
         : "Astuce : ajoute un repère « VMA » en km/h dans ton sport de course pour que tes allures de séance suivent cette valeur."}</p>
       <p class="hint existing-hint hidden" data-existing aria-live="polite"></p>
-      <p class="hint" data-conv aria-live="polite"></p>
       <p class="bmi-preview" data-bmi aria-live="polite"></p>
       ${!isNew ? `<button type="button" class="btn btn-danger-ghost btn-block" data-delete><i class="fa-solid fa-trash"></i> Supprimer cette mesure</button>` : ""}
     </form>`;
@@ -2264,9 +2222,7 @@ function openMeasureEditor(measure = null, prefill = null) {
       weight: String(fd.get("weight") || "").trim(),
       fat: String(fd.get("fat") || "").trim(),
       muscle: String(fd.get("muscle") || "").trim(),
-      vma: String(fd.get("vma") || "").trim(),
-      fatUnit: units.fat,
-      muscleUnit: units.muscle
+      vma: String(fd.get("vma") || "").trim()
     };
   };
 
@@ -2277,56 +2233,1100 @@ function openMeasureEditor(measure = null, prefill = null) {
     isDirty: () => JSON.stringify(Object.values(read()).map(String)) !== initial,
     onMount(el, entry) {
       form = $("[data-form]", el);
-      // Poids utilisable pour convertir : celui du formulaire, sinon celui déjà saisi ce jour-là
-      const weightForConversion = () => {
-        const d = read();
-        const w = toNum(d.weight);
-        if (Number.isFinite(w) && w > 0) return w;
-        const merging = isNew || d.date !== measure.date;
-        const prev = merging ? existingValuesOn(d.date) : null;
-        return prev && prev.weight !== null ? prev.weight : NaN;
-      };
       const preview = () => {
         const d = read();
         const b = bmiOf(d.weight, d.height);
         $("[data-bmi]", el).textContent = b ? `IMC : ${fmtNum(b)} (${bmiCategory(b).toLowerCase()})` : "";
-        // Équivalent dans l'autre unité
-        const w = weightForConversion();
-        const lines = ["fat", "muscle"].map(key => {
-          const v = toNum(d[key]);
-          if (!Number.isFinite(v) || !Number.isFinite(w)) return "";
-          const u = units[key];
-          const to = u === "%" ? "kg" : "%";
-          const label = key === "fat" ? "de masse grasse" : "de masse musculaire";
-          return `${fmtNum(v, 2)} ${u} ≈ ${fmtNum(convertMass(v, u, to, w), 2)} ${to} ${label}`;
-        }).filter(Boolean);
-        $("[data-conv]", el).textContent = lines.join(" · ");
       };
-      $$("[data-unit-group]", el).forEach(group => {
-        const key = group.dataset.unitGroup;
-        const input = $(`[name=${key}]`, el);
-        $$("[data-unit]", group).forEach(btn => btn.addEventListener("click", () => {
-          const to = btn.dataset.unit;
-          const from = units[key];
-          if (to === from) return;
-          const raw = input.value.trim();
-          if (raw !== "") {
-            const v = toNum(raw);
-            const w = weightForConversion();
-            if (!Number.isFinite(v)) return toast("La valeur saisie n’est pas un nombre.", true);
-            if (!Number.isFinite(w)) return toast("Renseigne d’abord le poids pour convertir entre % et kg.", true);
-            input.value = String(round2(convertMass(v, from, to, w))).replace(".", ",");
-          }
-          units[key] = to;
-          input.placeholder = MASS_UNITS[key].placeholder[to];
-          $$("[data-unit]", group).forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
-          preview();
-        }));
-      });
       form.addEventListener("input", preview);
       preview();
       const showExisting = () => {
         const hint = $("[data-existing]", el);
         const date = $("[name=date]", el).value;
         const prev = (isNew || date !== measure.date) ? existingValuesOn(date) : null;
-        cons
+        const filled = prev ? MEASURE_FIELDS.filter(f => prev[f.key] !== null) : [];
+        hint.classList.toggle("hidden", !filled.length);
+        hint.textContent = filled.length
+          ? `Déjà saisi ce jour : ${filled.map(f => `${f.label.toLowerCase()} ${fmtNum(prev[f.key], 2)}${f.unit ? " " + f.unit : ""}`).join(", ")}. Les champs laissés vides garderont ces valeurs.`
+          : "";
+      };
+      $("[name=date]", el).addEventListener("change", showExisting);
+      showExisting();
+      if (isNew) setTimeout(() => $("[name=weight]", el).focus(), 250);
+
+      $("[data-save]", el).addEventListener("click", async () => {
+        const d = read();
+        const num = v => (v === "" ? null : toNum(v));
+        const data = { weight: num(d.weight), fat: num(d.fat), muscle: num(d.muscle), vma: num(d.vma) };
+        const h = num(d.height);
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return toast("Choisis une date.", true);
+        if (d.date > localDateKey()) return toast("La date ne peut pas être dans le futur.", true);
+        if (data.weight === null && data.fat === null && data.muscle === null && data.vma === null) return toast("Renseigne au moins une valeur.", true);
+        if (data.vma !== null && !(data.vma >= 5 && data.vma <= 30)) return toast("VMA attendue entre 5 et 30 km/h.", true);
+        if (data.weight !== null && !(data.weight >= 20 && data.weight <= 400)) return toast("Poids attendu entre 20 et 400 kg.", true);
+        if (data.fat !== null && !(data.fat >= 1 && data.fat <= 80)) return toast("Masse grasse attendue entre 1 et 80 %.", true);
+        if (data.muscle !== null && !(data.muscle >= 5 && data.muscle <= 150)) return toast("Masse musculaire attendue entre 5 et 150 kg.", true);
+        if (h !== null && !(h >= 80 && h <= 250)) return toast("Taille attendue entre 80 et 250 cm.", true);
+        if (Object.values(data).some(v => v !== null && !Number.isFinite(v))) return toast("Une valeur n’est pas un nombre.", true);
+
+        // Nouvelle saisie sur un jour qui a déjà des données : on complète au lieu de remplacer.
+        // Les champs laissés vides gardent l'ancienne valeur ; en cas de valeur différente, on demande.
+        let finalData = data;
+        let merged = false;
+        if (isNew || measure.date !== d.date) {
+          const prev = existingValuesOn(d.date);
+          if (prev) {
+            const conflicts = MEASURE_FIELDS.filter(f => data[f.key] !== null && prev[f.key] !== null && prev[f.key] !== data[f.key]);
+            finalData = Object.fromEntries(MEASURE_FIELDS.map(f => [f.key, data[f.key] ?? prev[f.key]]));
+            merged = true;
+            if (conflicts.length) {
+              const detail = `<ul class="conflict-list">${conflicts.map(f => `
+                <li><span>${esc(f.label)}</span><span><s>${fmtNum(prev[f.key], 2)}</s> → <strong>${fmtNum(data[f.key], 2)}</strong> ${esc(f.unit)}</span></li>`).join("")}</ul>`;
+              const choice = await choiceDialog(
+                `Tu as déjà envoyé ${conflicts.length > 1 ? "ces valeurs" : "cette valeur"} le ${fmtDateKey(d.date)}. Écraser avec la nouvelle saisie ?`,
+                [
+                  { label: "Écraser", value: "overwrite", kind: "primary" },
+                  { label: "Garder les anciennes valeurs", value: "keep" }
+                ],
+                { detail }
+              );
+              if (!choice) return;
+              if (choice === "keep") conflicts.forEach(f => { finalData[f.key] = prev[f.key]; });
+            }
+          }
+        }
+        if (finalData.muscle !== null && finalData.weight !== null && finalData.muscle >= finalData.weight) return toast("La masse musculaire doit être inférieure au poids.", true);
+
+        const batch = writeBatch(db);
+        batch.set(userDoc("measures", d.date), { date: d.date, ...finalData, updatedAt: serverTimestamp() });
+        if (!isNew && measure.date !== d.date) batch.delete(userDoc("measures", measure.date));
+        if (h !== null && h !== toNum(state.profile.height)) {
+          batch.set(userDoc("profile", "main"), { height: h, updatedAt: serverTimestamp() }, { merge: true });
+        }
+
+        // VMA : on alimente aussi l'historique des repères VMA des sports, et leur valeur courante
+        const oldDate = !isNew ? measure.date : null;
+        linked.forEach(({ sport, ref }) => {
+          let entries = maxesOf(sport.id, ref.id);
+          if (oldDate && oldDate !== d.date && toNum(measure.vma)) {
+            batch.delete(userDoc("maxes", maxDocId(ref.id, oldDate)));
+            entries = entries.filter(e => e.date !== oldDate);
+          }
+          if (finalData.vma !== null) {
+            batch.set(userDoc("maxes", maxDocId(ref.id, d.date)), {
+              sportId: sport.id, refId: ref.id, date: d.date, value: finalData.vma, updatedAt: serverTimestamp()
+            });
+            entries = entries.filter(e => e.date !== d.date).concat({ id: maxDocId(ref.id, d.date), date: d.date, value: finalData.vma });
+          }
+          syncRefValue(sport, ref.id, entries);
+        });
+
+        persist(batch.commit(), merged ? "Mesure du jour complétée" : "Mesure enregistrée");
+        entry.close();
+      });
+
+      $("[data-delete]", el)?.addEventListener("click", async () => {
+        if (!await confirmDialog(`Supprimer la mesure du ${fmtDateKey(measure.date)} ?`, { confirmLabel: "Supprimer", danger: true })) return;
+        const batch = writeBatch(db);
+        batch.delete(userDoc("measures", measure.date));
+        // La VMA saisie ce jour-là disparaît aussi de l'historique des repères
+        if (toNum(measure.vma)) {
+          linked.forEach(({ sport, ref }) => {
+            const id = maxDocId(ref.id, measure.date);
+            if (state.maxes.some(m => m.id === id)) {
+              batch.delete(userDoc("maxes", id));
+              syncRefValue(sport, ref.id, maxesOf(sport.id, ref.id).filter(e => e.id !== id));
+            }
+          });
+        }
+        persist(batch.commit(), "Mesure supprimée");
+        entry.close();
+      });
+    }
+  });
+}
+
+/* =========================================================
+   Évolution des max (historique des repères)
+   ========================================================= */
+
+const maxDocId = (refId, date) => `${refId}_${date}`;
+
+function maxesOf(sportId, refId) {
+  return state.maxes
+    .filter(m => m.sportId === sportId && m.refId === refId)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Remet la valeur courante du repère sur la mesure la plus récente
+function syncRefValue(sport, refId, entries) {
+  if (!entries.length) return;
+  const latest = entries.reduce((a, b) => (a.date >= b.date ? a : b));
+  const refs = (sport.refs || []).map(r => (r.id === refId ? { ...r, value: latest.value } : r));
+  const current = (sport.refs || []).find(r => r.id === refId);
+  if (current && toNum(current.value) === toNum(latest.value)) return;
+  persist(updateDoc(userDoc("sports", sport.id), { refs, updatedAt: serverTimestamp() }));
+}
+
+function renderProgress(sport) {
+  setHeader({
+    title: "Évolution des max",
+    kicker: sport.name,
+    back: `#/sport/${sport.id}`,
+    actions: [{ icon: "fa-sliders", label: "Modifier les repères", onClick: () => openRefsEditor(sport) }]
+  });
+  const refs = sport.refs || [];
+  setFab(refs.length ? { label: "Nouveau max", iconOnly: true, onClick: () => openMaxEditor(sport) } : null);
+  const view = $("#view");
+
+  if (!refs.length) {
+    view.innerHTML = `
+      <div class="empty-state" style="--sport:${sport.color}">
+        <p>Ajoute d’abord un repère : ta charge max sur un exercice, ta VMA…</p>
+        <button type="button" class="btn btn-primary" data-refs><i class="fa-solid fa-plus"></i> Ajouter un repère</button>
+      </div>`;
+    $("[data-refs]", view).addEventListener("click", () => openRefsEditor(sport));
+    return;
+  }
+
+  view.innerHTML = `
+    <div class="progress-page" style="--sport:${sport.color}">
+      ${refs.map(r => {
+        const entries = maxesOf(sport.id, r.id);
+        const cur = toNum(r.value);
+        const first = entries[0];
+        const delta = entries.length > 1 ? toNum(entries[entries.length - 1].value) - toNum(first.value) : null;
+        return `
+          <section class="card max-card" data-ref="${esc(r.id)}">
+            <div class="max-card-head">
+              <div>
+                <h3>${esc(r.label)}</h3>
+                ${delta !== null ? `<p class="muted">${signed(delta, 2)} ${esc(r.unit || "")} depuis le ${fmtDateKey(first.date)}</p>` : ""}
+              </div>
+              <p class="max-current">${Number.isFinite(cur) ? fmtNum(cur, 2) : "?"}<small> ${esc(r.unit || "")}</small></p>
+            </div>
+            ${entries.length ? `<div data-max-chart></div>` : `
+              <p class="muted">Pas encore d’historique pour ce repère.</p>
+              ${Number.isFinite(cur) ? `<button type="button" class="btn btn-small btn-ghost" data-seed><i class="fa-solid fa-flag"></i> Enregistrer ${fmtNum(cur, 2)} ${esc(r.unit || "")} comme point de départ</button>` : ""}`}
+            <div class="max-actions">
+              <button type="button" class="btn btn-small btn-ghost" data-add-max><i class="fa-solid fa-plus"></i> Nouveau max</button>
+            </div>
+            ${entries.length ? `
+              <ol class="max-entries">
+                ${[...entries].reverse().map((e, i, arr) => {
+                  const prev = arr[i + 1];
+                  const d = prev ? toNum(e.value) - toNum(prev.value) : null;
+                  return `
+                    <li>
+                      <button type="button" data-entry="${esc(e.id)}">
+                        <span>${fmtDateKey(e.date)}</span>
+                        <strong>${fmtNum(toNum(e.value), 2)} ${esc(r.unit || "")}</strong>
+                        <span class="entry-delta ${d > 0 ? "up" : d < 0 ? "down" : ""}">${d === null ? "" : signed(d, 2)}</span>
+                      </button>
+                    </li>`;
+                }).join("")}
+              </ol>` : ""}
+          </section>`;
+      }).join("")}
+    </div>`;
+
+  $$(".max-card", view).forEach(card => {
+    const ref = refs.find(r => r.id === card.dataset.ref);
+    const entries = maxesOf(sport.id, ref.id);
+    const host = $("[data-max-chart]", card);
+    if (host) {
+      mountChart(host, {
+        points: entries.map(e => ({ t: dateKeyToTime(e.date), y: toNum(e.value) })).filter(p => Number.isFinite(p.y)),
+        unit: ref.unit || "",
+        decimals: 2,
+        label: `Évolution : ${ref.label}`
+      });
+    }
+    $("[data-add-max]", card).addEventListener("click", () => openMaxEditor(sport, ref.id));
+    $("[data-seed]", card)?.addEventListener("click", () => {
+      const date = localDateKey();
+      persist(setDoc(userDoc("maxes", maxDocId(ref.id, date)), {
+        sportId: sport.id, refId: ref.id, date, value: toNum(ref.value), createdAt: serverTimestamp()
+      }), "Point de départ enregistré");
+    });
+    $$("[data-entry]", card).forEach(b => b.addEventListener("click", () => {
+      openMaxEditor(sport, ref.id, state.maxes.find(m => m.id === b.dataset.entry));
+    }));
+  });
+}
+
+function openMaxEditor(sport, refId = null, entry = null) {
+  const refs = sport.refs || [];
+  const isNew = !entry;
+  const init = {
+    refId: entry?.refId || refId || refs[0]?.id || "",
+    date: entry?.date || localDateKey(),
+    value: entry ? String(entry.value) : ""
+  };
+  const initial = JSON.stringify(init);
+  const unitOf = id => refs.find(r => r.id === id)?.unit || "";
+
+  const body = `
+    <form class="form" data-form novalidate>
+      <label class="field">
+        <span class="field-label">Repère</span>
+        <select name="refId" ${!isNew ? "disabled" : ""}>
+          ${refs.map(r => `<option value="${esc(r.id)}" ${r.id === init.refId ? "selected" : ""}>${esc(r.label)}</option>`).join("")}
+        </select>
+      </label>
+      <div class="form-grid">
+        <label class="field">
+          <span class="field-label">Date</span>
+          <input type="date" name="date" value="${esc(init.date)}" max="${localDateKey()}">
+        </label>
+        <label class="field">
+          <span class="field-label">Valeur <span data-unit>${esc(unitOf(init.refId) ? `(${unitOf(init.refId)})` : "")}</span></span>
+          <input type="text" name="value" inputmode="decimal" value="${esc(init.value)}" placeholder="105">
+        </label>
+      </div>
+      ${!isNew ? `<button type="button" class="btn btn-danger-ghost btn-block" data-delete><i class="fa-solid fa-trash"></i> Supprimer cette valeur</button>` : ""}
+    </form>`;
+
+  let form;
+  const read = () => {
+    const fd = new FormData(form);
+    return { refId: isNew ? String(fd.get("refId") || "") : init.refId, date: String(fd.get("date") || ""), value: String(fd.get("value") || "").trim() };
+  };
+
+  openSheet({
+    title: isNew ? "Nouveau max" : "Modifier la valeur",
+    body,
+    footer: `<button type="button" class="btn btn-primary btn-block" data-save>Enregistrer</button>`,
+    isDirty: () => JSON.stringify(read()) !== initial,
+    onMount(el, sheet) {
+      form = $("[data-form]", el);
+      $("[name=refId]", el).addEventListener("change", e => {
+        const u = unitOf(e.target.value);
+        $("[data-unit]", el).textContent = u ? `(${u})` : "";
+      });
+      setTimeout(() => $("[name=value]", el).focus(), 250);
+
+      $("[data-save]", el).addEventListener("click", () => {
+        const d = read();
+        const value = toNum(d.value);
+        if (!d.refId) return toast("Choisis un repère.", true);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return toast("Choisis une date.", true);
+        if (d.date > localDateKey()) return toast("La date ne peut pas être dans le futur.", true);
+        if (!Number.isFinite(value) || value <= 0) return toast("Indique une valeur positive.", true);
+
+        const id = maxDocId(d.refId, d.date);
+        const batch = writeBatch(db);
+        batch.set(userDoc("maxes", id), { sportId: sport.id, refId: d.refId, date: d.date, value, updatedAt: serverTimestamp() });
+        if (!isNew && entry.id !== id) batch.delete(userDoc("maxes", entry.id));
+        persist(batch.commit(), "Max enregistré");
+
+        const after = maxesOf(sport.id, d.refId).filter(m => m.id !== id && (isNew || m.id !== entry.id));
+        after.push({ id, date: d.date, value });
+        syncRefValue(sport, d.refId, after);
+        sheet.close();
+      });
+
+      $("[data-delete]", el)?.addEventListener("click", async () => {
+        if (!await confirmDialog(`Supprimer la valeur du ${fmtDateKey(entry.date)} ?`, { confirmLabel: "Supprimer", danger: true })) return;
+        persist(deleteDoc(userDoc("maxes", entry.id)), "Valeur supprimée");
+        syncRefValue(sport, entry.refId, maxesOf(sport.id, entry.refId).filter(m => m.id !== entry.id));
+        sheet.close();
+      });
+    }
+  });
+}
+
+/* =========================================================
+   Séances effectuées et historique
+   ========================================================= */
+
+const FEELINGS = [
+  { key: "easy", label: "Facile", icon: "fa-face-smile" },
+  { key: "ok", label: "Correcte", icon: "fa-face-meh" },
+  { key: "hard", label: "Difficile", icon: "fa-face-grimace" },
+  { key: "max", label: "Épuisante", icon: "fa-face-tired" }
+];
+
+function logsToday(sessionId) {
+  const today = localDateKey();
+  return state.logs.filter(l => l.sessionId === sessionId && l.date === today);
+}
+
+function openCompleteSession(sport, session) {
+  const prog = getProgress(session.id);
+  const exercises = session.exercises || [];
+  const total = exercises.reduce((n, ex) => n + setsCount(ex), 0);
+  const done = exercises.reduce((n, ex) => n + Math.min(prog[ex.id] || 0, setsCount(ex)), 0);
+
+  const body = `
+    <form class="form" data-form novalidate>
+      <div class="complete-summary">
+        <span class="complete-count">${done}<small> / ${total}</small></span>
+        <span>séries validées${done < total ? ". Les séries non cochées seront notées comme non faites." : ", tout est fait."}</span>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          <span class="field-label">Date</span>
+          <input type="date" name="date" value="${localDateKey()}" max="${localDateKey()}">
+        </label>
+        <label class="field">
+          <span class="field-label">Durée (min)</span>
+          <input type="text" name="duration" inputmode="numeric" placeholder="60">
+        </label>
+      </div>
+      <fieldset class="field">
+        <legend class="field-label">Ressenti</legend>
+        <div class="feeling-row">
+          ${FEELINGS.map(f => `
+            <label class="feeling-choice">
+              <input type="radio" name="feeling" value="${f.key}">
+              <span><i class="fa-regular ${f.icon}"></i>${f.label}</span>
+            </label>`).join("")}
+        </div>
+      </fieldset>
+      <label class="field">
+        <span class="field-label">Note</span>
+        <textarea name="note" rows="2" placeholder="Sensations, douleurs, records…"></textarea>
+      </label>
+    </form>`;
+
+  openSheet({
+    title: "Séance effectuée",
+    body,
+    footer: `<button type="button" class="btn btn-primary btn-block" data-save><i class="fa-solid fa-check"></i> Enregistrer la séance</button>`,
+    onMount(el, entry) {
+      const form = $("[data-form]", el);
+      $("[data-save]", el).addEventListener("click", () => {
+        const fd = new FormData(form);
+        const date = String(fd.get("date") || localDateKey());
+        if (date > localDateKey()) return toast("La date ne peut pas être dans le futur.", true);
+        const duration = parseInt(fd.get("duration"), 10);
+        const log = {
+          date,
+          sessionId: session.id,
+          sportId: sport.id,
+          sessionName: session.name,
+          sportName: sport.name,
+          sportColor: sport.color,
+          sportIcon: sport.icon,
+          optional: isOptionalForDate(session, date),
+          doneSets: done,
+          totalSets: total,
+          duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+          feeling: fd.get("feeling") || null,
+          note: String(fd.get("note") || "").trim(),
+          exercises: exercises.map(ex => {
+            const target = computeTarget(ex, sport);
+            return {
+              name: ex.name || "Exercice",
+              sets: setsCount(ex),
+              plannedSets: setsCount(ex),
+              reps: ex.reps || "",
+              mode: exMode(ex),
+              volume: volumeLabel(ex),
+              doneSets: Math.min(prog[ex.id] || 0, setsCount(ex)),
+              load: ex.load || "",
+              target: target?.main ? `${fmtNum(target.pct)} % : ${target.main}` : ""
+            };
+          }),
+          createdAt: serverTimestamp()
+        };
+        persist(setDoc(doc(userCol("logs")), log), "Séance enregistrée, bien joué !");
+        setProgress(session.id, {});
+        entry.close(() => render());
+      });
+    }
+  });
+}
+
+function renderHistory() {
+  setHeader({ title: "Historique" });
+  setFab(null);
+  const view = $("#view");
+  const filter = ui.historySport;
+  const logs = state.logs.filter(l => filter === "all" || l.sportId === filter);
+  const sportsWithLogs = state.sports.filter(sp => state.logs.some(l => l.sportId === sp.id));
+
+  // Statistiques
+  const now = Date.now();
+  const thisWeek = weekStart(now);
+  const today = new Date();
+  const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+  const weekCount = logs.filter(l => weekStart(dateKeyToTime(l.date)) === thisWeek).length;
+  const monthCount = logs.filter(l => l.date.startsWith(monthKey)).length;
+  const weeksWithLogs = new Set(logs.map(l => weekStart(dateKeyToTime(l.date))));
+  let streak = 0;
+  let w = weeksWithLogs.has(thisWeek) ? thisWeek : thisWeek - 7 * 86400000;
+  while (weeksWithLogs.has(w)) { streak++; w = weekStart(w - 7 * 86400000); }
+
+  const bars = [];
+  for (let i = 11; i >= 0; i--) {
+    const start = weekStart(thisWeek - i * 7 * 86400000);
+    const count = logs.filter(l => weekStart(dateKeyToTime(l.date)) === start).length;
+    const d = new Date(start);
+    bars.push({
+      value: count,
+      label: d.toLocaleDateString("fr-FR", { day: "numeric", month: "numeric" }),
+      detail: i === 0 ? "cette semaine" : `semaine du ${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}`,
+      highlight: i === 0
+    });
+  }
+
+  // Liste groupée par mois
+  const shown = logs.slice(0, ui.logsShown);
+  const groups = [];
+  shown.forEach(l => {
+    const key = l.date.slice(0, 7);
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) { g = { key, items: [] }; groups.push(g); }
+    g.items.push(l);
+  });
+
+  view.innerHTML = `
+    <section class="history-page">
+      ${sportsWithLogs.length > 1 ? `
+        <div class="filter-chips" role="group" aria-label="Filtrer par sport">
+          <button type="button" data-filter="all" aria-pressed="${filter === "all"}">Tous</button>
+          ${sportsWithLogs.map(sp => `<button type="button" data-filter="${sp.id}" aria-pressed="${filter === sp.id}" style="--sport:${sp.color}">${esc(sp.name)}</button>`).join("")}
+        </div>` : ""}
+
+      <div class="stats-row">
+        <div class="stat"><strong>${weekCount}</strong><span>cette semaine</span></div>
+        <div class="stat"><strong>${monthCount}</strong><span>ce mois-ci</span></div>
+        <div class="stat"><strong>${streak}</strong><span>semaine${streak > 1 ? "s" : ""} d’affilée</span></div>
+      </div>
+
+      <section class="card chart-card">
+        <h3 class="block-title">Séances par semaine</h3>
+        <div data-history-chart></div>
+      </section>
+
+      ${logs.length ? groups.map(g => `
+        <section class="block">
+          <h3 class="block-title">${capitalize(fmtDateKey(g.key + "-01", { month: "long", year: "numeric" }))}</h3>
+          <div class="log-list">
+            ${g.items.map(l => {
+              const feeling = FEELINGS.find(f => f.key === l.feeling);
+              const meta = [
+                l.totalSets ? `${l.doneSets} / ${l.totalSets} séries` : "",
+                l.duration ? `${l.duration} min` : "",
+                l.optional ? "facultative" : ""
+              ].filter(Boolean).join(", ");
+              return `
+                <button type="button" class="log-row" data-log="${esc(l.id)}" style="--sport:${l.sportColor || "var(--primary)"}">
+                  <span class="log-date"><strong>${new Date(dateKeyToTime(l.date)).getDate()}</strong><span>${fmtDateKey(l.date, { weekday: "short" }).replace(".", "")}</span></span>
+                  <span class="log-text">
+                    <strong>${esc(l.sessionName)}</strong>
+                    <span>${esc(l.sportName)}${meta ? `, ${meta}` : ""}</span>
+                  </span>
+                  ${feeling ? `<i class="fa-regular ${feeling.icon} log-feeling" title="${feeling.label}" aria-label="${feeling.label}"></i>` : ""}
+                </button>`;
+            }).join("")}
+          </div>
+        </section>`).join("") : `
+        <div class="empty-state">
+          <p>Aucune séance enregistrée pour l’instant. À la fin d’une séance, appuie sur « Séance effectuée » pour la retrouver ici.</p>
+        </div>`}
+
+      ${logs.length > ui.logsShown ? `<button type="button" class="btn btn-ghost btn-block" data-more>Afficher plus de séances</button>` : ""}
+    </section>`;
+
+  mountBarChart($("[data-history-chart]", view), { bars, unitSingular: "séance", unitPlural: "séances", label: "Séances par semaine sur 12 semaines" });
+
+  $$("[data-filter]", view).forEach(b => b.addEventListener("click", () => { ui.historySport = b.dataset.filter; ui.logsShown = 30; render(); }));
+  $("[data-more]", view)?.addEventListener("click", () => { ui.logsShown += 30; render(); });
+  $$("[data-log]", view).forEach(b => b.addEventListener("click", () => openLogDetail(state.logs.find(l => l.id === b.dataset.log))));
+}
+
+function openLogDetail(log) {
+  if (!log) return;
+  const feeling = FEELINGS.find(f => f.key === log.feeling);
+  openSheet({
+    title: log.sessionName,
+    body: `
+      <div class="log-detail" style="--sport:${log.sportColor || "var(--primary)"}">
+        <p class="log-detail-date">${capitalize(fmtDateKey(log.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }))}</p>
+        <div class="log-facts">
+          <span><i class="fa-solid ${log.sportIcon || "fa-dumbbell"}"></i> ${esc(log.sportName)}</span>
+          ${log.optional ? `<span><i class="fa-regular fa-star"></i> Séance facultative</span>` : ""}
+          ${log.totalSets ? `<span><i class="fa-solid fa-list-check"></i> ${log.doneSets} / ${log.totalSets} séries</span>` : ""}
+          ${log.duration ? `<span><i class="fa-regular fa-clock"></i> ${log.duration} min</span>` : ""}
+          ${feeling ? `<span><i class="fa-regular ${feeling.icon}"></i> ${feeling.label}</span>` : ""}
+        </div>
+        ${log.note ? `<p class="log-note">${esc(log.note)}</p>` : ""}
+        ${log.updatedAt ? `<p class="hint">Modifiée après enregistrement.</p>` : ""}
+        ${(log.exercises || []).length ? `
+          <div class="table-wrap">
+            <table class="data-table data-table--left">
+              <thead><tr><th scope="col">Exercice</th><th scope="col">Séries</th><th scope="col">Charge</th></tr></thead>
+              <tbody>
+                ${log.exercises.map(ex => `
+                  <tr class="${ex.doneSets < ex.sets ? "is-partial" : ""}">
+                    <td><strong>${esc(ex.name)}</strong><br><span class="muted">${esc(ex.volume || `${ex.sets} × ${ex.reps}`)}${ex.target ? `, ${esc(ex.target)}` : ""}</span></td>
+                    <td>${ex.doneSets} / ${ex.sets}</td>
+                    <td>${ex.mode === "other" ? "" : esc(ex.load) || "–"}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+      </div>`,
+    footer: `
+      <div class="foot-actions">
+        <button type="button" class="btn btn-danger-ghost" data-delete><i class="fa-solid fa-trash"></i> Supprimer</button>
+        <button type="button" class="btn btn-primary" data-edit style="--sport:${log.sportColor || "var(--primary)"}"><i class="fa-solid fa-pen"></i> Modifier</button>
+      </div>`,
+    onMount(el, entry) {
+      $("[data-delete]", el).addEventListener("click", async () => {
+        if (!await confirmDialog("Supprimer cette séance de l’historique ?", { confirmLabel: "Supprimer", danger: true })) return;
+        persist(deleteDoc(userDoc("logs", log.id)), "Séance retirée de l’historique");
+        entry.close();
+      });
+      $("[data-edit]", el).addEventListener("click", () => {
+        entry.close(() => openLogEditor(log));
+      });
+    }
+  });
+}
+
+// Correction d'une séance enregistrée : séries faites, charges, date, durée, ressenti, note
+function openLogEditor(log) {
+  if (!log) return;
+  const exercises = (log.exercises || []).map(ex => ({
+    ...ex,
+    sets: Math.max(0, +ex.sets || 0),
+    doneSets: Math.max(0, +ex.doneSets || 0),
+    plannedSets: Math.max(0, +ex.plannedSets || +ex.sets || 0)
+  }));
+  const init = {
+    date: log.date,
+    duration: log.duration ? String(log.duration) : "",
+    feeling: log.feeling || "",
+    note: log.note || ""
+  };
+  const snapshot = () => JSON.stringify([read(), exercises.map(ex => [ex.doneSets, ex.sets, ex.load || ""])]);
+  let form;
+  let initial = "";
+
+  const exRow = (ex, i) => `
+    <div class="edit-ex ${ex.doneSets < ex.sets ? "is-partial" : ""}" data-ex="${i}">
+      <div class="edit-ex-head">
+        <strong>${esc(ex.name)}</strong>
+        <span class="muted">${esc(ex.volume || `${ex.sets} × ${ex.reps}`)}</span>
+      </div>
+      <div class="edit-ex-controls">
+        <div class="stepper" role="group" aria-label="Séries faites : ${esc(ex.name)}">
+          <button type="button" class="icon-btn" data-step="-1" aria-label="Retirer une série"><i class="fa-solid fa-minus"></i></button>
+          <span class="stepper-value" aria-live="polite"><strong data-done>${ex.doneSets}</strong> / <span data-sets>${ex.sets}</span><small>séries</small></span>
+          <button type="button" class="icon-btn" data-step="1" aria-label="Ajouter une série"><i class="fa-solid fa-plus"></i></button>
+        </div>
+        ${ex.mode === "other" ? "" : `
+        <label class="edit-ex-load">
+          <span class="sr-only">Charge pour ${esc(ex.name)}</span>
+          <input type="text" data-load value="${esc(ex.load || "")}" placeholder="Charge" autocomplete="off">
+        </label>`}
+      </div>
+    </div>`;
+
+  const body = `
+    <form class="form" data-form novalidate style="--sport:${log.sportColor || "var(--primary)"}">
+      <div class="complete-summary">
+        <span class="complete-count" data-total-done>0<small> / 0</small></span>
+        <span>séries faites. Une série ajoutée au-delà du programme compte comme une série en plus.</span>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          <span class="field-label">Date</span>
+          <input type="date" name="date" value="${esc(init.date)}" max="${localDateKey()}">
+        </label>
+        <label class="field">
+          <span class="field-label">Durée (min)</span>
+          <input type="text" name="duration" inputmode="numeric" value="${esc(init.duration)}" placeholder="60">
+        </label>
+      </div>
+      <fieldset class="field">
+        <legend class="field-label">Ressenti</legend>
+        <div class="feeling-row">
+          ${FEELINGS.map(f => `
+            <label class="feeling-choice">
+              <input type="radio" name="feeling" value="${f.key}" ${init.feeling === f.key ? "checked" : ""}>
+              <span><i class="fa-regular ${f.icon}"></i>${f.label}</span>
+            </label>`).join("")}
+        </div>
+        <span class="hint">Touche à nouveau un ressenti pour le retirer.</span>
+      </fieldset>
+      <label class="field">
+        <span class="field-label">Commentaire</span>
+        <textarea name="note" rows="3" placeholder="Sensations, douleurs, records…">${esc(init.note)}</textarea>
+      </label>
+      ${exercises.length ? `
+        <fieldset class="field">
+          <legend class="field-label">Exercices</legend>
+          <div class="edit-ex-list">${exercises.map(exRow).join("")}</div>
+        </fieldset>` : ""}
+    </form>`;
+
+  function read() {
+    const fd = new FormData(form);
+    return {
+      date: String(fd.get("date") || ""),
+      duration: String(fd.get("duration") || "").trim(),
+      feeling: String(fd.get("feeling") || ""),
+      note: String(fd.get("note") || "").trim()
+    };
+  }
+
+  openSheet({
+    title: `Modifier : ${log.sessionName}`,
+    body,
+    footer: `<button type="button" class="btn btn-primary btn-block" data-save style="--sport:${log.sportColor || "var(--primary)"}">Enregistrer les modifications</button>`,
+    isDirty: () => snapshot() !== initial,
+    onMount(el, entry) {
+      form = $("[data-form]", el);
+      initial = snapshot();
+
+      const refreshTotal = () => {
+        const done = exercises.reduce((n, ex) => n + ex.doneSets, 0);
+        const total = exercises.reduce((n, ex) => n + ex.sets, 0);
+        $("[data-total-done]", el).innerHTML = `${done}<small> / ${total}</small>`;
+      };
+      refreshTotal();
+
+      $$("[data-ex]", el).forEach(row => {
+        const ex = exercises[+row.dataset.ex];
+        const update = () => {
+          $("[data-done]", row).textContent = ex.doneSets;
+          $("[data-sets]", row).textContent = ex.sets;
+          row.classList.toggle("is-partial", ex.doneSets < ex.sets);
+          $("[data-step='-1']", row).disabled = ex.doneSets === 0;
+          refreshTotal();
+        };
+        $$("[data-step]", row).forEach(b => b.addEventListener("click", () => {
+          const next = Math.max(0, Math.min(50, ex.doneSets + +b.dataset.step));
+          ex.doneSets = next;
+          // Au-delà du programme, la série ajoutée s'ajoute aussi au total ; en retirant, on revient au programme
+          ex.sets = Math.max(ex.plannedSets, next);
+          update();
+        }));
+        $("[data-load]", row)?.addEventListener("input", e => { ex.load = e.target.value.trim(); });
+        update();
+      });
+
+      // Un second appui sur le ressenti sélectionné le retire
+      $$("[name=feeling]", el).forEach(input => {
+        let wasChecked = false;
+        input.parentElement.addEventListener("pointerdown", () => { wasChecked = input.checked; });
+        input.addEventListener("click", () => {
+          if (wasChecked) { input.checked = false; wasChecked = false; }
+        });
+      });
+
+      $("[data-save]", el).addEventListener("click", () => {
+        const d = read();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return toast("Choisis une date.", true);
+        if (d.date > localDateKey()) return toast("La date ne peut pas être dans le futur.", true);
+        const duration = parseInt(d.duration, 10);
+        if (d.duration && !(duration > 0)) return toast("La durée doit être un nombre de minutes.", true);
+        const cleanEx = exercises.map(ex => ({ ...ex, load: ex.load || "" }));
+        persist(updateDoc(userDoc("logs", log.id), {
+          date: d.date,
+          duration: duration > 0 ? duration : null,
+          feeling: d.feeling || null,
+          note: d.note,
+          exercises: cleanEx,
+          doneSets: exercises.reduce((n, ex) => n + ex.doneSets, 0),
+          totalSets: exercises.reduce((n, ex) => n + ex.sets, 0),
+          updatedAt: serverTimestamp()
+        }), "Séance modifiée");
+        entry.close();
+      });
+    }
+  });
+}
+
+/* =========================================================
+   Compte
+   ========================================================= */
+
+// Rappels du compte (communs à tous les appareils) ; par défaut 6 h et 17 h
+const remindersList = () => RM.normalizeReminders(state.profile.reminders);
+
+function saveReminders(list, okMsg) {
+  const clean = RM.normalizeReminders(list);
+  state.profile = { ...state.profile, reminders: clean }; // affichage immédiat, même hors ligne
+  refreshReminders(true);
+  return persist(setDoc(userDoc("profile", "main"), { reminders: clean, updatedAt: serverTimestamp() }, { merge: true }), okMsg);
+}
+
+function reminderRow(r) {
+  const sport = r.sportId ? state.sports.find(sp => sp.id === r.sportId) : null;
+  const t = RM.parseTime(r.time);
+  return `
+    <li class="rem-row ${r.enabled ? "" : "is-off"}">
+      <button type="button" class="rem-main" data-rem-edit="${esc(r.id)}" aria-label="Modifier le rappel de ${esc(RM.fmtTime(r.time))}">
+        <span class="rem-time">${t.h}<small>h</small>${String(t.m).padStart(2, "0")}</span>
+        <span class="rem-text">
+          <strong>${esc(RM.whenLabel(r.daysBefore))}${r.onlyPending ? " · si pas faite" : ""}</strong>
+          <span>${esc(sport ? sport.name : "Tous les sports")}${r.note ? ` · ${esc(r.note)}` : ""}</span>
+        </span>
+      </button>
+      <label class="rem-toggle" title="${r.enabled ? "Désactiver" : "Activer"} ce rappel">
+        <input type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? "checked" : ""}>
+        <span class="opt-switch-track" aria-hidden="true"></span>
+        <span class="sr-only">Rappel actif</span>
+      </label>
+    </li>`;
+}
+
+function reminderBlock() {
+  const status = notifStatus();
+  const list = remindersList();
+  const active = list.filter(r => r.enabled).length;
+  const text = {
+    unsupported: "Ce navigateur ne permet pas les notifications. Sur iPhone, ajoute d’abord l’appli à l’écran d’accueil (Partager, Sur l’écran d’accueil) puis ouvre-la depuis l’icône.",
+    denied: "Les notifications sont bloquées pour ce site. Autorise-les dans les réglages du navigateur, puis reviens ici.",
+    off: "Active-les pour recevoir sur cet appareil les rappels programmés ci-dessous.",
+    on: pushConfigured()
+      ? `Activés sur cet appareil · ${active} rappel${active > 1 ? "s" : ""} actif${active > 1 ? "s" : ""}.`
+      : `Activés sur cet appareil · ${active} rappel${active > 1 ? "s" : ""} actif${active > 1 ? "s" : ""}. Sans le service push configuré, ils arrivent seulement si l’appli est ouverte ou réveillée par le navigateur.`
+  }[status];
+  return `
+    <section class="reminder-card" data-reminders>
+      <div class="reminder-head">
+        <span class="reminder-icon ${status === "on" ? "is-on" : ""}"><i class="fa-solid ${status === "on" ? "fa-bell" : "fa-bell-slash"}"></i></span>
+        <span class="reminder-text">
+          <strong>Rappels de séance</strong>
+          <span>${esc(text)}</span>
+        </span>
+      </div>
+      ${list.length
+        ? `<ul class="rem-list">${list.map(reminderRow).join("")}</ul>`
+        : `<p class="hint">Aucun rappel programmé.</p>`}
+      ${list.length < RM.MAX_REMINDERS ? `<button type="button" class="btn btn-ghost btn-block" data-rem-add><i class="fa-solid fa-plus"></i> Ajouter un rappel</button>` : ""}
+      ${status === "off" ? `<button type="button" class="btn btn-primary btn-block" data-notif-on><i class="fa-solid fa-bell"></i> Activer les rappels</button>` : ""}
+      ${status === "on" ? `
+        <div class="foot-actions">
+          <button type="button" class="btn btn-ghost" data-notif-test>Tester</button>
+          <button type="button" class="btn btn-ghost" data-notif-off>Désactiver</button>
+        </div>` : ""}
+    </section>`;
+}
+
+function bindReminderBlock(el) {
+  const host = $("[data-reminders]", el);
+  if (!host) return;
+  const refresh = () => {
+    const current = $("[data-reminders]", el);
+    if (!current) return;
+    current.outerHTML = reminderBlock();
+    bindReminderBlock(el);
+  };
+  $("[data-notif-on]", host)?.addEventListener("click", async e => {
+    e.currentTarget.disabled = true;
+    try {
+      const res = await enableNotifications();
+      if (!res.ok) toast(res.permission === "denied" ? "Notifications refusées par le navigateur." : "Notifications non autorisées.", true);
+      else {
+        refreshReminders(true);
+        toast(res.push || !pushConfigured() ? "Rappels activés" : "Rappels activés, mais l’inscription au push a échoué.", !res.push && pushConfigured());
+      }
+    } catch {
+      toast("Ce navigateur ne permet pas les notifications.", true);
+    }
+    refresh();
+  });
+  $("[data-notif-off]", host)?.addEventListener("click", async () => {
+    await disableNotifications();
+    toast("Rappels désactivés");
+    refresh();
+  });
+  $("[data-notif-test]", host)?.addEventListener("click", () => testNotification());
+  $("[data-rem-add]", host)?.addEventListener("click", () => openReminderEditor(null, refresh));
+  $$("[data-rem-edit]", host).forEach(btn => btn.addEventListener("click", () => {
+    const r = remindersList().find(x => x.id === btn.dataset.remEdit);
+    if (r) openReminderEditor(r, refresh);
+  }));
+  $$("[data-rem-toggle]", host).forEach(input => input.addEventListener("change", () => {
+    const list = remindersList().map(x => (x.id === input.dataset.remToggle ? { ...x, enabled: input.checked } : x));
+    saveReminders(list, input.checked ? "Rappel activé" : "Rappel désactivé");
+    refresh();
+  }));
+}
+
+function openReminderEditor(reminder, onDone) {
+  const isNew = !reminder;
+  const r = reminder || { id: newId(), time: "20:00", daysBefore: 1, onlyPending: false, sportId: null, note: "", enabled: true };
+  const whenOptions = Array.from({ length: RM.MAX_DAYS_BEFORE + 1 }, (_, n) =>
+    `<option value="${n}" ${n === r.daysBefore ? "selected" : ""}>${esc(RM.whenLabel(n))}</option>`).join("");
+  const sportOptions = state.sports.map(sp =>
+    `<option value="${esc(sp.id)}" ${sp.id === r.sportId ? "selected" : ""}>${esc(sp.name || "Sport")}</option>`).join("");
+
+  let initial = "";
+  let sheetEl = null;
+  const read = el => ({
+    ...r,
+    time: $("[name=time]", el).value,
+    daysBefore: Number($("[name=daysBefore]", el).value),
+    onlyPending: $("[name=daysBefore]", el).value === "0" && $("[name=onlyPending]", el).checked,
+    sportId: $("[name=sportId]", el).value || null,
+    note: $("[name=note]", el).value.trim()
+  });
+
+  openSheet({
+    title: isNew ? "Nouveau rappel" : "Modifier le rappel",
+    body: `
+      <div class="form">
+        <div class="rem-grid">
+          <label class="field">
+            <span class="field-label">Heure</span>
+            <input type="time" name="time" value="${esc(r.time)}" required>
+          </label>
+          <label class="field">
+            <span class="field-label">Quand</span>
+            <select name="daysBefore">${whenOptions}</select>
+          </label>
+        </div>
+
+        <label class="opt-switch" data-pending-row>
+          <input type="checkbox" name="onlyPending" ${r.onlyPending ? "checked" : ""}>
+          <span class="opt-switch-track" aria-hidden="true"></span>
+          <span class="opt-switch-text">
+            <strong>Seulement si la séance n’est pas faite</strong>
+            <span>Relance les séances du jour pas encore marquées comme effectuées (jamais les séances facultatives).</span>
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Sport</span>
+          <select name="sportId">
+            <option value="">Tous les sports</option>
+            ${sportOptions}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Message (facultatif)</span>
+          <input type="text" name="note" value="${esc(r.note)}" maxlength="120" placeholder="ex. Prépare ton sac et ta gourde" autocomplete="off">
+        </label>
+
+        <p class="hint" data-rem-summary></p>
+      </div>`,
+    footer: isNew
+      ? `<button type="button" class="btn btn-primary btn-block" data-save>Ajouter le rappel</button>`
+      : `<div class="foot-actions">
+          <button type="button" class="btn btn-danger-ghost" data-rem-delete><i class="fa-solid fa-trash"></i> Supprimer</button>
+          <button type="button" class="btn btn-primary" data-save>Enregistrer</button>
+        </div>`,
+    isDirty: () => !!sheetEl && JSON.stringify(read(sheetEl)) !== initial,
+    onMount(el, entry) {
+      sheetEl = el;
+      const pendingRow = $("[data-pending-row]", el);
+      const summary = $("[data-rem-summary]", el);
+      const update = () => {
+        const sameDay = $("[name=daysBefore]", el).value === "0";
+        pendingRow.classList.toggle("hidden", !sameDay);
+        const cur = read(el);
+        const sport = state.sports.find(sp => sp.id === cur.sportId);
+        summary.textContent = RM.parseTime(cur.time)
+          ? (cur.daysBefore === 0
+            ? (cur.onlyPending && sameDay
+              ? `À ${RM.fmtTime(cur.time)}, les jours de séance${sport ? ` de ${sport.name}` : ""}, s’il reste une séance à faire.`
+              : `À ${RM.fmtTime(cur.time)}, les jours de séance${sport ? ` de ${sport.name}` : ""}.`)
+            : `À ${RM.fmtTime(cur.time)}, ${cur.daysBefore === 1 ? "la veille" : `${cur.daysBefore} jours avant`} de chaque séance${sport ? ` de ${sport.name}` : ""}.`)
+          : "";
+      };
+      initial = JSON.stringify(read(el));
+      el.addEventListener("input", update);
+      el.addEventListener("change", update);
+      update();
+
+      $("[data-save]", el).addEventListener("click", () => {
+        const cur = read(el);
+        if (!RM.parseTime(cur.time)) { toast("Choisis une heure.", true); $("[name=time]", el).focus(); return; }
+        const next = isNew ? [...remindersList(), cur] : remindersList().map(x => (x.id === cur.id ? cur : x));
+        saveReminders(next, isNew ? "Rappel ajouté" : "Rappel enregistré");
+        entry.close(onDone);
+      });
+      $("[data-rem-delete]", el)?.addEventListener("click", async () => {
+        const ok = await confirmDialog("Supprimer ce rappel ?", { confirmLabel: "Supprimer", danger: true });
+        if (!ok) return;
+        saveReminders(remindersList().filter(x => x.id !== r.id), "Rappel supprimé");
+        entry.close(onDone);
+      });
+    }
+  });
+}
+
+function openAccount() {
+  const u = state.user;
+  openSheet({
+    title: "Mon compte",
+    body: `
+      <div class="account">
+        ${u.photoURL ? `<img class="account-avatar" src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<span class="account-avatar account-avatar--empty"><i class="fa-solid fa-user"></i></span>`}
+        <p class="account-name">${esc(u.displayName || "Connecté avec Google")}</p>
+        <p class="muted">Tes programmes sont liés à ton compte et visibles par toi seul.</p>
+      </div>
+      ${reminderBlock()}`,
+    footer: `<button type="button" class="btn btn-ghost btn-block" data-logout><i class="fa-solid fa-right-from-bracket"></i> Se déconnecter</button>`,
+    onMount(el, entry) {
+      bindReminderBlock(el);
+      $("[data-logout]", el).addEventListener("click", async e => {
+        e.currentTarget.disabled = true;
+        await stopNotificationsForLogout();
+        entry.close(() => signOut(auth));
+      });
+    }
+  });
+}
+
+/* =========================================================
+   Rappels : le service worker reçoit le programme et les séances faites
+   ========================================================= */
+
+let reminderTimer;
+function refreshReminders(now = false) {
+  clearTimeout(reminderTimer);
+  const run = () => {
+    if (!state.user || !state.ready.sports || !state.ready.sessions) return;
+    const today = localDateKey();
+    const sessions = state.sessions
+      .filter(s => sportOf(s) && (s.days || []).length)
+      .map(s => {
+        const sp = sportOf(s);
+        return { id: s.id, name: s.name || "Séance", sportId: sp.id, sportName: sp.name || "", days: s.days, optional: isOptional(s), optionalDays: optionalDaysOf(s) };
+      });
+    syncSnapshot({
+      sessions,
+      reminders: remindersList(),
+      done: { [today]: [...new Set(state.logs.filter(l => l.date === today).map(l => l.sessionId))] }
+    });
+  };
+  if (now) run(); else reminderTimer = setTimeout(run, 400);
+}
+
+/* =========================================================
+   Authentification
+   ========================================================= */
+
+function authErrorMessage(err) {
+  switch (err?.code) {
+    case "auth/unauthorized-domain":
+      return "Ce domaine n’est pas autorisé. Ajoute-le dans Firebase : Authentication, Paramètres, Domaines autorisés.";
+    case "auth/operation-not-allowed":
+      return "La connexion Google n’est pas activée dans la console Firebase (Authentication, Méthodes de connexion).";
+    case "auth/network-request-failed":
+      return "Pas de connexion réseau. Vérifie ta connexion puis réessaie.";
+    default:
+      return "La connexion a échoué. Réessaie.";
+  }
+}
+
+function showLoginError(err) {
+  const el = $("#login-error");
+  el.textContent = authErrorMessage(err);
+  el.classList.remove("hidden");
+}
+
+async function login() {
+  $("#login-error").classList.add("hidden");
+  try {
+    await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment"].includes(err.code)) {
+      return signInWithRedirect(auth, googleProvider);
+    }
+    if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(err.code)) return;
+    console.error(err);
+    showLoginError(err);
+  }
+}
+
+function startListeners() {
+  stopListeners();
+  state.ready = { sports: false, sessions: false };
+  const onError = err => {
+    console.error(err);
+    toast(errorMessage(err), true);
+  };
+  state.unsub.push(onSnapshot(userCol("sports"), snap => {
+    state.sports = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
+    state.ready.sports = true;
+    scheduleRender();
+    refreshReminders();
+  }, onError));
+  state.unsub.push(onSnapshot(userCol("sessions"), snap => {
+    state.sessions = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
+    state.ready.sessions = true;
+    scheduleRender();
+    refreshReminders();
+  }, onError));
+  state.unsub.push(onSnapshot(userCol("measures"), snap => {
+    state.measures = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m.date).sort((a, b) => a.date.localeCompare(b.date));
+    scheduleRender();
+  }, onError));
+  state.unsub.push(onSnapshot(userCol("maxes"), snap => {
+    state.maxes = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => m.date);
+    scheduleRender();
+  }, onError));
+  state.unsub.push(onSnapshot(userCol("logs"), snap => {
+    state.logs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(l => l.date)
+      .sort((a, b) => b.date.localeCompare(a.date) || ((b.createdAt?.seconds ?? Infinity) - (a.createdAt?.seconds ?? Infinity)));
+    scheduleRender();
+    refreshReminders();
+  }, onError));
+  state.unsub.push(onSnapshot(userDoc("profile", "main"), snap => {
+    state.profile = snap.exists() ? snap.data() : {};
+    scheduleRender();
+    refreshReminders();
+  }, onError));
+}
+
+function stopListeners() {
+  state.unsub.forEach(fn => fn());
+  state.unsub = [];
+}
+
+function showScreen(name) {
+  $("#splash").classList.add("hidden");
+  $("#login-screen").classList.toggle("hidden", name !== "login");
+  $("#app").classList.toggle("hidden", name !== "app");
+}
+
+/* =========================================================
+   Démarrage
+   ========================================================= */
+
+$("#btn-login").addEventListener("click", login);
+$("#btn-account").addEventListener("click", openAccount);
+$("#btn-timer").addEventListener("click", () => openTimer());
+
+getRedirectResult(auth).catch(err => { console.error(err); showLoginError(err); });
+
+onAuthStateChanged(auth, user => {
+  state.user = user;
+  if (user) {
+    const avatar = $("#user-avatar");
+    if (user.photoURL) {
+      avatar.src = user.photoURL;
+      $("#btn-account").classList.add("has-photo");
+    } else {
+      $("#btn-account").classList.remove("has-photo");
+    }
+    showScreen("app");
+    renderLoading();
+    startListeners();
+    initNotifications(user.uid);
+  } else {
+    stopListeners();
+    state.sports = [];
+    state.sessions = [];
+    state.measures = [];
+    state.maxes = [];
+    state.logs = [];
+    state.profile = {};
+    imageCache.clear();
+    showScreen("login");
+  }
+});
